@@ -68,11 +68,12 @@ To automatically start `localsocks` at login:
    ```bash
    cp com.user.localsocks.plist.example com.user.localsocks.plist
    ```
-2. Link or copy it to the user's LaunchAgents directory:
+2. Edit the /path/to/localsocks (in three places) and the interface
+3. Link or copy it to the user's LaunchAgents directory:
    ```bash
    ln -sf "$(pwd)/com.user.localsocks.plist" ~/Library/LaunchAgents/com.user.localsocks.plist
    ```
-3. Load the launch agent:
+4. Load the launch agent:
    ```bash
    launchctl load ~/Library/LaunchAgents/com.user.localsocks.plist
    ```

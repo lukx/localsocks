@@ -6,7 +6,7 @@
     <string>com.user.localsocks</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/einfalt/development/localsocks/localsocks</string>
+        <string>/path/to/localsocks/localsocks</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -18,8 +18,8 @@
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/Users/einfalt/development/localsocks/localsocks.out.log</string>
+    <string>/path/to/localsocks/localsocks.out.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/einfalt/development/localsocks/localsocks.err.log</string>
+    <string>/path/to/localsocks/localsocks.err.log</string>
 </dict>
 </plist>
