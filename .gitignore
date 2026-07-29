@@ -17,3 +17,7 @@ vendor/
 *.dll
 *.so
 *.dylib
+
+# local launchd plist configuration and logs
+com.user.localsocks.plist
+*.log

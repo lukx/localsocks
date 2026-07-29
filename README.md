@@ -59,3 +59,20 @@ For example, in Firefox's network settings, you would configure it like this:
 5. Make sure `SOCKS v5` is selected.
 
 All traffic from that application will now be routed through the LocalSOCKS proxy and will exit your system via the network interface you specified.
+
+## macOS Autostart
+
+To automatically start `localsocks` at login:
+
+1. Copy the example plist configuration:
+   ```bash
+   cp com.user.localsocks.plist.example com.user.localsocks.plist
+   ```
+2. Link or copy it to the user's LaunchAgents directory:
+   ```bash
+   ln -sf "$(pwd)/com.user.localsocks.plist" ~/Library/LaunchAgents/com.user.localsocks.plist
+   ```
+3. Load the launch agent:
+   ```bash
+   launchctl load ~/Library/LaunchAgents/com.user.localsocks.plist
+   ```
