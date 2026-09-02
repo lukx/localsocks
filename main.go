@@ -38,14 +38,15 @@ func NewInterfaceDialer(ifaceName string) *InterfaceDialer {
 // If the interface is down, it will log the error and apply an exponential backoff.
 func (d *InterfaceDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	if d.backoff > time.Minute {
+		d.mu.Unlock()
 		log.Fatalf("Interface %s has been down for too long. Exiting.", d.ifaceName)
 	}
 
 	// Simple backoff logic
 	if time.Since(d.lastAttempt) < d.backoff {
+		d.mu.Unlock()
 		return nil, fmt.Errorf("interface %s is down, backing off", d.ifaceName)
 	}
 
@@ -57,12 +58,14 @@ func (d *InterfaceDialer) DialContext(ctx context.Context, network, address stri
 		if d.backoff > time.Minute {
 			d.backoff = time.Minute // Cap backoff at 1 minute
 		}
+		d.mu.Unlock()
 		return nil, err
 	}
 
 	// If we succeed, reset the backoff
 	d.backoff = time.Second
 	d.lastAttempt = time.Time{} // Reset last attempt time
+	d.mu.Unlock()
 
 	return dialer.DialContext(ctx, network, address)
 }
@@ -128,31 +131,87 @@ func getmacOSDHCPDNSServers(iface string) []string {
 }
 
 type CustomResolver struct {
-	dialer     *InterfaceDialer
-	dnsServers []string
+	dialer      *InterfaceDialer
+	mu          sync.Mutex
+	dnsServers  []string
+	lastUpdated time.Time
+	ifaceName   string
+}
+
+func (r *CustomResolver) getDNSServers() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if time.Since(r.lastUpdated) < time.Minute {
+		return r.dnsServers
+	}
+
+	var dnsServers []string
+	if dnsEnv := os.Getenv("LOCALSOCKS_DNS"); dnsEnv != "" {
+		for _, s := range strings.Split(dnsEnv, ",") {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				if !strings.Contains(s, ":") {
+					s += ":53"
+				}
+				dnsServers = append(dnsServers, s)
+			}
+		}
+	} else if r.ifaceName != "" {
+		dnsServers = getmacOSDHCPDNSServers(r.ifaceName)
+	}
+
+	dnsServers = append(dnsServers, "1.1.1.1:53", "8.8.8.8:53")
+	r.dnsServers = dnsServers
+	r.lastUpdated = time.Now()
+	return dnsServers
 }
 
 func (r *CustomResolver) Resolve(ctx context.Context, name string) (context.Context, net.IP, error) {
-	var lastErr error
-	for _, dnsServer := range r.dnsServers {
-		resolver := &net.Resolver{
-			PreferGo: true,
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return r.dialer.DialContext(ctx, network, dnsServer)
-			},
-		}
-		ips, err := resolver.LookupIPAddr(ctx, name)
-		if err == nil && len(ips) > 0 {
+	dnsServers := r.getDNSServers()
+
+	type result struct {
+		ip  net.IP
+		err error
+	}
+	ch := make(chan result, len(dnsServers))
+	dnsCtx, dnsCancel := context.WithCancel(ctx)
+	defer dnsCancel()
+
+	for _, dnsServer := range dnsServers {
+		go func(dns string) {
+			resolver := &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+					return r.dialer.DialContext(ctx, network, dns)
+				},
+			}
+			ips, err := resolver.LookupIPAddr(dnsCtx, name)
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
 			for _, ip := range ips {
 				if ip.IP.To4() != nil {
-					return ctx, ip.IP, nil
+					ch <- result{ip: ip.IP}
+					return
 				}
 			}
-			return ctx, ips[0].IP, nil
+			if len(ips) > 0 {
+				ch <- result{ip: ips[0].IP}
+			} else {
+				ch <- result{err: fmt.Errorf("no IPs found")}
+			}
+		}(dnsServer)
+	}
+
+	var lastErr error
+	for i := 0; i < len(dnsServers); i++ {
+		res := <-ch
+		if res.err == nil {
+			return ctx, res.ip, nil
 		}
-		if err != nil {
-			lastErr = err
-		}
+		lastErr = res.err
 	}
 	if lastErr != nil {
 		return ctx, nil, lastErr
@@ -189,29 +248,9 @@ func main() {
 		customDialer := NewInterfaceDialer(ifaceName)
 		dialer = customDialer.DialContext
 
-		// Determine DNS servers to use
-		var dnsServers []string
-		if dnsEnv := os.Getenv("LOCALSOCKS_DNS"); dnsEnv != "" {
-			for _, s := range strings.Split(dnsEnv, ",") {
-				s = strings.TrimSpace(s)
-				if s != "" {
-					if !strings.Contains(s, ":") {
-						s += ":53"
-					}
-					dnsServers = append(dnsServers, s)
-				}
-			}
-		} else {
-			dnsServers = getmacOSDHCPDNSServers(ifaceName)
-		}
-
-		// Add common reliable public DNS servers as fallbacks
-		dnsServers = append(dnsServers, "1.1.1.1:53", "8.8.8.8:53")
-		log.Printf("Using DNS servers for name resolution: %v", dnsServers)
-
 		resolver = &CustomResolver{
-			dialer:     customDialer,
-			dnsServers: dnsServers,
+			dialer:    customDialer,
+			ifaceName: ifaceName,
 		}
 	}
 
